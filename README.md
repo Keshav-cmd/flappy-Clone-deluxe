@@ -40,6 +40,6 @@ No setup needed.
 3. Start flapping 🐤
 
 ```bash
-git clone https://github.com/your-username/flappy-clone-deluxe.git
+git clone https://github.com/Keshav-cmd/flappy-clone-deluxe.git
 cd flappy-clone-deluxe
 open index.html
