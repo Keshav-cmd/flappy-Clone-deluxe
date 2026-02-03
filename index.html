@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>Flappy Clone - deluxe</title>
+  <style>
+    :root {
+      --bg: #70c5ce;
+      --ground: #dea35a;
+      --pipe: #2ea84a;
+      --bird: #ffdd57;
+      --text: #ffffff;
+      --font-main: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+    
+    html, body {
+      height: 100%;
+      margin: 0;
+      overflow: hidden; /* Prevent scrolling on mobile */
+      font-family: var(--font-main);
+      background: #333;
+    }
+
+    .wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      background: linear-gradient(#9be3e8, #70c5ce);
+      /* Prevent touch selection */
+      user-select: none; 
+      -webkit-user-select: none;
+    }
+
+    /* Responsive Canvas: Scales down on small screens */
+    canvas {
+      background: linear-gradient(#9be3e8, rgba(255,255,255,0.05));
+      border-radius: 12px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.2);
+      max-width: 100%;
+      max-height: 100%;
+      aspect-ratio: 400/600; /* Maintain aspect ratio */
+      touch-action: none; /* Prevent browser zooming/scrolling on taps */
+    }
+
+    .ui {
+      position: absolute;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: var(--text);
+      text-align: center;
+      pointer-events: none;
+      z-index: 10;
+      text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+
+    .ui .score { font-size: 42px; font-weight: 800; letter-spacing: 2px; }
+    .ui .hint { font-size: 14px; opacity: 0.9; margin-top: 5px; font-weight: 500; }
+    
+    .footer {
+      position: absolute;
+      bottom: 15px;
+      width: 100%;
+      text-align: center;
+      color: #fff;
+      opacity: 0.6;
+      font-size: 12px;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="game" width="400" height="600"></canvas>
+    <div class="ui" id="ui">
+      <div class="score" id="scoreText">0</div>
+      <div class="hint" id="hint">Tap, Click, or Space to Flap</div>
+    </div>
+    <div class="footer">by Keshav Jha💓️</div>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d', { alpha: false }); // Optimize for non-transparent canvas
+  const W = canvas.width, H = canvas.height;
+
+  // --- CONSTANTS ---
+  const GRAVITY = 0.45;
+  const FLAP_STRENGTH = -8.0;
+  const PIPE_WIDTH = 60;
+  const PIPE_GAP = 160; // Slightly larger gap for fairness
+  const PIPE_INTERVAL = 1600;
+  const GROUND_HEIGHT = 80;
+  const SCROLL_SPEED = 160; // px per second
+
+  // --- GAME OBJECTS ---
+  const bird = {
+    x: 80,
+    y: H/2,
+    r: 16,
+    vy: 0,
+    rotation: 0,
+    floatOffset: 0 // For idle animation
+  };
+
+  // Background clouds
+  let clouds = [];
+  // Particles for death explosion
+  let particles = [];
+  
+  let pipes = [];
+  let lastPipeTime = 0;
+  let score = 0;
+  let best = Number(localStorage.getItem('flappy_best') || 0);
+  let state = 'ready'; // ready, playing, over
+  let groundOffset = 0;
+  let shake = 0; // Screen shake intensity
+
+  // UI Elements
+  const uiScore = document.getElementById('scoreText');
+  const uiHint = document.getElementById('hint');
+
+  // --- FUNCTIONS ---
+
+  function reset() {
+    bird.y = H/2;
+    bird.vy = 0;
+    bird.rotation = 0;
+    bird.floatOffset = 0;
+    pipes = [];
+    particles = [];
+    lastPipeTime = performance.now();
+    score = 0;
+    state = 'ready';
+    shake = 0;
+    
+    // Init clouds
+    clouds = [];
+    for(let i=0; i<5; i++) {
+      clouds.push(createCloud(Math.random() * W));
+    }
+    
+    uiScore.textContent = '0';
+    uiScore.style.opacity = '0'; // Hide score on ready screen
+    uiHint.textContent = 'Tap / Click / Space to Start';
+  }
+
+  function createCloud(startX) {
+    return {
+      x: startX || W + 100,
+      y: Math.random() * (H/2),
+      w: 60 + Math.random() * 40,
+      speed: 20 + Math.random() * 20 // Slower than pipes
+    };
+  }
+
+  function createParticles(x, y) {
+    for(let i=0; i<15; i++) {
+      particles.push({
+        x: x, y: y,
+        vx: (Math.random() - 0.5) * 10,
+        vy: (Math.random() - 0.5) * 10,
+        life: 1.0,
+        color: i % 2 === 0 ? '#ffdd57' : '#fff'
+      });
+    }
+  }
+
+  function spawnPipe() {
+    // Ensure gap isn't too high or too low
+    const minY = 120;
+    const maxY = H - GROUND_HEIGHT - 120;
+    const gapY = Math.random() * (maxY - minY) + minY;
+    pipes.push({ x: W + 20, gapY, passed: false });
+  }
+
+  function flap() {
+    if (state === 'ready') {
+      state = 'playing';
+      lastPipeTime = performance.now();
+      spawnPipe();
+      uiScore.style.opacity = '1';
+      uiHint.textContent = ''; // Clear hint
+    }
+    if (state === 'playing') {
+      bird.vy = FLAP_STRENGTH;
+    } else if (state === 'over') {
+      reset();
+    }
+  }
+
+  function gameOver() {
+    state = 'over';
+    shake = 15; // Trigger screen shake
+    createParticles(bird.x, bird.y);
+    uiHint.textContent = 'Tap to Restart';
+    if (score > best) {
+      best = score;
+      localStorage.setItem('flappy_best', best);
+    }
+  }
+
+  function update(dt, now) {
+    // Update Ground Scroll
+    if (state !== 'over') groundOffset = (groundOffset + SCROLL_SPEED * dt) % 40;
+
+    // Update Clouds (Parallax)
+    for (let i = clouds.length - 1; i >= 0; i--) {
+      clouds[i].x -= clouds[i].speed * dt;
+      if (clouds[i].x + clouds[i].w < -50) {
+        clouds.splice(i, 1);
+        clouds.push(createCloud());
+      }
+    }
+
+    // Update Particles
+    for (let i = particles.length - 1; i >= 0; i--) {
+      let p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.5; // gravity
+      p.life -= dt * 2;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+
+    // Screen Shake Decay
+    if (shake > 0) shake *= 0.9;
+    if (shake < 0.5) shake = 0;
+
+    if (state === 'playing') {
+      // Bird Physics
+      bird.vy += GRAVITY;
+      bird.y += bird.vy;
+      bird.rotation = Math.max(-0.5, Math.min(1.2, bird.vy / 10));
+
+      // Pipe Spawner
+      if (now - lastPipeTime > PIPE_INTERVAL) {
+        spawnPipe();
+        lastPipeTime = now;
+      }
+
+      // Pipe Logic
+      for (let i = pipes.length - 1; i >= 0; i--) {
+        const p = pipes[i];
+        p.x -= SCROLL_SPEED * dt;
+
+        // Score
+        if (!p.passed && p.x + PIPE_WIDTH < bird.x - bird.r) {
+          p.passed = true;
+          score++;
+          uiScore.textContent = score;
+        }
+
+        // Cleanup
+        if (p.x + PIPE_WIDTH < -50) pipes.splice(i, 1);
+
+        // Collision
+        const topRect = { x: p.x, y: 0, w: PIPE_WIDTH, h: p.gapY - PIPE_GAP/2 };
+        const botRect = { x: p.x, y: p.gapY + PIPE_GAP/2, w: PIPE_WIDTH, h: H - GROUND_HEIGHT - (p.gapY + PIPE_GAP/2) };
+        if (circleRectCollide(bird.x, bird.y, bird.r, topRect) || 
+            circleRectCollide(bird.x, bird.y, bird.r, botRect)) {
+          gameOver();
+        }
+      }
+
+      // Ground/Ceiling Collision
+      if (bird.y + bird.r >= H - GROUND_HEIGHT || bird.y - bird.r <= 0) {
+        gameOver();
+      }
+
+    } else if (state === 'ready') {
+      // Bobbing animation
+      bird.floatOffset = Math.sin(now / 300) * 5;
+      bird.y = (H/2) + bird.floatOffset;
+      bird.rotation = 0;
+    }
+  }
+
+  // --- DRAWING ---
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+
+    ctx.save();
+    
+    // Apply Screen Shake
+    if (shake > 0) {
+      const dx = (Math.random() - 0.5) * shake;
+      const dy = (Math.random() - 0.5) * shake;
+      ctx.translate(dx, dy);
+    }
+
+    // 1. Draw Clouds (Background)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+    for (const c of clouds) {
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, c.w/2, c.w/4, 0, 0, Math.PI*2);
+      ctx.fill();
+    }
+
+    // 2. Draw Pipes
+    for (const p of pipes) {
+      // Main Pipe
+      ctx.fillStyle = '#2ea84a';
+      // Top
+      ctx.fillRect(p.x, 0, PIPE_WIDTH, p.gapY - PIPE_GAP/2);
+      // Bottom
+      ctx.fillRect(p.x, p.gapY + PIPE_GAP/2, PIPE_WIDTH, H - GROUND_HEIGHT - (p.gapY + PIPE_GAP/2));
+      
+      // Pipe Caps (Darker Green)
+      ctx.fillStyle = '#1f7a34';
+      // Top Cap
+      ctx.fillRect(p.x-4, p.gapY - PIPE_GAP/2 - 12, PIPE_WIDTH+8, 12);
+      // Bottom Cap
+      ctx.fillRect(p.x-4, p.gapY + PIPE_GAP/2, PIPE_WIDTH+8, 12);
+    }
+
+    // 3. Draw Ground
+    ctx.fillStyle = '#ded895';
+    ctx.fillRect(0, H - GROUND_HEIGHT, W, GROUND_HEIGHT);
+    // Top Grass Border
+    ctx.fillStyle = '#73bf2e';
+    ctx.fillRect(0, H - GROUND_HEIGHT, W, 12);
+    // Ground Pattern (Scrolling)
+    ctx.save();
+    ctx.beginPath();
+    ctx.strokeStyle = 'rgba(255,255,255,0.3)';
+    ctx.lineWidth = 3;
+    for(let i = -40; i < W + 40; i+=40) {
+      // Calculate sloped line based on offset
+      let x = i - groundOffset;
+      ctx.moveTo(x, H - GROUND_HEIGHT + 15);
+      ctx.lineTo(x - 20, H);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // 4. Draw Bird
+    if (state !== 'over' || particles.length > 0) { // Don't draw bird if dead (particles handle it), but allow overlap
+        if (state !== 'over') {
+            ctx.translate(bird.x, bird.y);
+            ctx.rotate(bird.rotation);
+            // Body
+            ctx.fillStyle = '#f4e04d';
+            ctx.beginPath();
+            ctx.arc(0, 0, bird.r, 0, Math.PI*2);
+            ctx.fill();
+            // Outline
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#543847';
+            ctx.stroke();
+            // Eye
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(6, -6, 6, 0, Math.PI*2);
+            ctx.fill();
+            ctx.fillStyle = '#000'; // Pupil
+            ctx.beginPath();
+            ctx.arc(8, -6, 2, 0, Math.PI*2);
+            ctx.fill();
+            // Beak
+            ctx.fillStyle = '#e86101';
+            ctx.beginPath();
+            ctx.ellipse(6, 4, 8, 5, 0, 0, Math.PI*2);
+            ctx.fill();
+            // Wing
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.ellipse(-4, 2, 8, 5, 0.2, 0, Math.PI*2);
+            ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    // 5. Draw Particles
+    for (const p of particles) {
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4, 0, Math.PI*2);
+      ctx.fill();
+      ctx.globalAlpha = 1.0;
+    }
+
+    ctx.restore(); // Restore from screen shake
+
+    // 6. Draw Game Over Overlay (Drawn separately to avoid shake)
+    if (state === 'over') {
+      ctx.fillStyle = 'rgba(0,0,0,0.4)';
+      ctx.fillRect(0, 0, W, H);
+      
+      // Box
+      ctx.fillStyle = '#ded895';
+      ctx.strokeStyle = '#543847';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(W/2 - 90, H/2 - 100, 180, 180, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = '#e86101';
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 32px sans-serif';
+      ctx.fillText('Game Over', W/2, H/2 - 50);
+
+      ctx.fillStyle = '#543847';
+      ctx.font = 'bold 20px sans-serif';
+      ctx.fillText('Score', W/2, H/2 - 10);
+      ctx.font = 'bold 36px sans-serif';
+      ctx.fillText(score, W/2, H/2 + 25);
+      
+      ctx.font = '14px sans-serif';
+      ctx.fillStyle = '#e86101';
+      ctx.fillText('Best: ' + best, W/2, H/2 + 60);
+    }
+  }
+
+  // --- HELPERS ---
+  function circleRectCollide(cx, cy, r, rect) {
+    const closestX = clamp(cx, rect.x, rect.x + rect.w);
+    const closestY = clamp(cy, rect.y, rect.y + rect.h);
+    const dx = cx - closestX, dy = cy - closestY;
+    return (dx*dx + dy*dy) <= (r*r);
+  }
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+
+  // --- LOOP ---
+  let lastTime = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.033, (now - lastTime) / 1000);
+    update(dt, now);
+    draw();
+    lastTime = now;
+    requestAnimationFrame(loop);
+  }
+
+  // --- INPUTS ---
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); flap(); }
+  });
+  // Touch/Mouse on the canvas
+  canvas.addEventListener('mousedown', e => { flap(); });
+  canvas.addEventListener('touchstart', e => { e.preventDefault(); flap(); }, {passive:false});
+
+  reset();
+  requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
